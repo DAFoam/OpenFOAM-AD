@@ -27,6 +27,9 @@ License
 \*---------------------------------------------------------------------------*/
 
 #include "FaceCellWave.H"
+#ifdef CODI_ADR
+#include "wallPointData.H"
+#endif
 #include "polyMesh.H"
 #include "processorPolyPatch.H"
 #include "cyclicPolyPatch.H"
@@ -539,12 +542,29 @@ void Foam::FaceCellWave<Type, TrackingData>::handleProcPatches()
     pBufs_.initRegisterSend();
 
 
+    // codi: meshWave transports the nearest wall origin relative to the
+    // processor face. PstreamBuffers sends bytes, so a reverse scalar would
+    // arrive with the sender's local tape identifier and no reverse MPI edge.
+    // Keep labels on that stream, but send the contiguous scalar components
+    // through AMPI for both distance-only and distance-with-normal waves.
+#ifdef CODI_ADR
+    constexpr bool activeWall =
+        std::is_same_v<Type, wallPoint>
+     || std::is_same_v<Type, wallPointData<vector>>;
+#else
+    constexpr bool activeWall = false;
+#endif
+    const label nBuffers = activeWall ? procPatches.size() : 0;
+    List<List<Type>> outgoing(nBuffers), incoming(nBuffers);
+    List<labelList> incomingFaces(nBuffers);
+
     // Information to send
     DynamicList<Type> sendFacesInfo;
     DynamicList<label> sendFaces;
 
-    for (const label patchi : procPatches)
+    forAll(procPatches, patchiLocal)
     {
+        const label patchi = procPatches[patchiLocal];
         const auto& procPatch =
             refCast<const processorPolyPatch>(mesh_.boundaryMesh()[patchi]);
 
@@ -580,7 +600,15 @@ void Foam::FaceCellWave<Type, TrackingData>::handleProcPatches()
         // Send to neighbour
         {
             UOPstream toNbr(nbrProci, pBufs_);
-            toNbr << sendFaces << sendFacesInfo;
+            toNbr << sendFaces;
+            if constexpr (activeWall)
+            {
+                outgoing[patchiLocal].transfer(sendFacesInfo);
+            }
+            else
+            {
+                toNbr << sendFacesInfo;
+            }
 
             // Record if send is required (data are non-zero)
             pBufs_.registerSend(nbrProci, !sendFaces.empty());
@@ -598,24 +626,69 @@ void Foam::FaceCellWave<Type, TrackingData>::handleProcPatches()
     // - automatically discards unnecessary (unregistered) sends
     pBufs_.finishedNeighbourSends(neighbourProcs);
 
-
-    for (const label patchi : procPatches)
+    if constexpr (activeWall)
     {
+        // codi: keep one buffer per patch, including when multiple patches
+        // share a neighbour. Post all transfers before waiting. The buffers
+        // must stay alive until AMPI has registered the received scalars.
+        static_assert(is_contiguous_scalar<Type>::value);
+        constexpr auto nonBlocking = UPstream::commsTypes::nonBlocking;
+        const label start = UPstream::nRequests();
+        forAll(procPatches, i)
+        {
+            const auto& patch = refCast<const processorPolyPatch>
+            (
+                mesh_.boundaryMesh()[procPatches[i]]
+            );
+            const label nbr = patch.neighbProcNo();
+            if (pBufs_.recvDataCount(nbr))
+            {
+                UIPstream is(nbr, pBufs_);
+                is >> incomingFaces[i];
+            }
+            auto& recv = incoming[i];
+            recv.resize(incomingFaces[i].size());
+            if (!recv.empty())
+            {
+                UIPstream::read
+                (
+                    nonBlocking, nbr, reinterpret_cast<scalar*>(recv.data()),
+                    recv.size_bytes()/sizeof(scalar), pBufs_.tag(), pBufs_.comm()
+                );
+            }
+            const auto& send = outgoing[i];
+            if (!send.empty())
+            {
+                UOPstream::write
+                (
+                    nonBlocking, nbr, reinterpret_cast<const scalar*>(send.cdata()),
+                    send.size_bytes()/sizeof(scalar), pBufs_.tag(), pBufs_.comm()
+                );
+            }
+        }
+        UPstream::waitRequests(start);
+    }
+
+
+    forAll(procPatches, patchiLocal)
+    {
+        const label patchi = procPatches[patchiLocal];
         const auto& procPatch =
             refCast<const processorPolyPatch>(mesh_.boundaryMesh()[patchi]);
 
         const label nbrProci = procPatch.neighbProcNo();
 
-        if (!pBufs_.recvDataCount(nbrProci))
-        {
-            // Nothing to receive
-            continue;
-        }
-
-
         labelList receiveFaces;
         List<Type> receiveFacesInfo;
+        if constexpr (activeWall)
         {
+            receiveFaces.transfer(incomingFaces[patchiLocal]);
+            receiveFacesInfo.transfer(incoming[patchiLocal]);
+            if (receiveFaces.empty()) continue;
+        }
+        else
+        {
+            if (!pBufs_.recvDataCount(nbrProci)) continue;
             UIPstream is(nbrProci, pBufs_);
             is >> receiveFaces >> receiveFacesInfo;
         }
