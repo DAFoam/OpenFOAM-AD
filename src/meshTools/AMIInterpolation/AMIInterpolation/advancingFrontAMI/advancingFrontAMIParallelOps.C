@@ -79,6 +79,13 @@ void Foam::advancingFrontAMI::distributePatches
     faceIDs.setSize(Pstream::nProcs(comm()));
 
     PstreamBuffers pBufs(comm());
+#ifdef CODI_ADR
+    // codi: AMI weights depend on the remote patch coordinates. Serialising
+    // points into a byte stream copies rank-local tape identifiers and loses
+    // the reverse path to the donor mesh. Send only topology and sizes as
+    // bytes. Keep coordinates alive for a separate typed AMPI exchange.
+    List<pointField> sendPoints(Pstream::nProcs(comm()));
+#endif
 
     for (const int domain : Pstream::allProcs(comm()))
     {
@@ -117,8 +124,15 @@ void Foam::advancingFrontAMI::distributePatches
                 UOPstream str(domain, pBufs);
                 str
                     << subPatch.localFaces()
+#ifdef CODI_ADR
+                    << subPatch.localPoints().size()
+#else
                     << subPatch.localPoints()
+#endif
                     << gi.toGlobal(Pstream::myProcNo(comm()), sendElems);
+#ifdef CODI_ADR
+                sendPoints[domain] = subPatch.localPoints();
+#endif
             }
         }
     }
@@ -135,11 +149,34 @@ void Foam::advancingFrontAMI::distributePatches
         {
             UIPstream is(domain, pBufs);
 
-            is  >> faces[domain]
-                >> points[domain]
-                >> faceIDs[domain];
+            is >> faces[domain];
+#ifdef CODI_ADR
+            points[domain].resize(readLabel(is));
+#else
+            is >> points[domain];
+#endif
+            is >> faceIDs[domain];
         }
     }
+
+#ifdef CODI_ADR
+    // codi: use the AMI communicator, which can be a subset of worldComm.
+    const label start = UPstream::nRequests();
+    constexpr auto nonBlocking = UPstream::commsTypes::nonBlocking;
+    for (const int domain : Pstream::allProcs(comm()))
+    {
+        if (domain == Pstream::myProcNo(comm())) continue;
+        if (!points[domain].empty())
+        {
+            UIPstream::read(nonBlocking, domain, points[domain], pBufs.tag(), comm());
+        }
+        if (!sendPoints[domain].empty())
+        {
+            UOPstream::write(nonBlocking, domain, sendPoints[domain], pBufs.tag(), comm());
+        }
+    }
+    UPstream::waitRequests(start);
+#endif
 }
 
 
