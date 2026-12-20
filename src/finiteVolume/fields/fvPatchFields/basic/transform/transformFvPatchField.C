@@ -97,8 +97,11 @@ Foam::transformFvPatchField<Type>::valueInternalCoeffs
     const tmp<scalarField>&
 ) const
 {
-    // OR (!is_rotational_vectorspace_v<Type>)
-    if constexpr (std::is_arithmetic_v<Type>)
+    // codi: std::is_arithmetic is false for active scalars. On a
+    // symmetry patch the rank-zero transform mask is one, so the
+    // generic branch would give 1 - 1 = 0. A scalar face value equals
+    // the adjacent cell value and needs an internal coefficient of one.
+    if constexpr (std::is_arithmetic_v<Type> || std::is_same_v<Type, scalar>)
     {
         return tmp<Field<Type>>::New(this->size(), pTraits<Type>::one);
     }
@@ -130,8 +133,12 @@ template<class Type>
 Foam::tmp<Foam::Field<Type>>
 Foam::transformFvPatchField<Type>::gradientInternalCoeffs() const
 {
-    // OR (!is_rotational_vectorspace_v<Type>)
-    if constexpr (std::is_arithmetic_v<Type>)
+    // codi: active scalars fail the std::is_arithmetic check. On a
+    // symmetry patch the generic branch would add -deltaCoeffs to the
+    // scalar normal gradient coefficient, changing the matrix diagonal
+    // in solves such as the wall-distance Poisson equation. Scalar
+    // symmetry imposes zero normal gradient, so this coefficient is zero.
+    if constexpr (std::is_arithmetic_v<Type> || std::is_same_v<Type, scalar>)
     {
         return tmp<Field<Type>>::New(this->size(), Foam::zero{});
     }
