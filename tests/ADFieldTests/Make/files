@@ -1,0 +1,3 @@
+ADFieldTests.C
+
+EXE = $(FOAM_APPBIN)/ADFieldTests$(WM_AD_MODE)

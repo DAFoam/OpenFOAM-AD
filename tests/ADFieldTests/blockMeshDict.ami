@@ -1,0 +1,59 @@
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class dictionary;
+    object blockMeshDict;
+}
+
+// The receiver has uniform strips. Donor heights are 1, 2, 4, 8 divided by 15.
+vertices
+(
+    (0 0 0) (1 0 0) (1 1 0) (0 1 0)
+    (0 0 1) (1 0 1) (1 1 1) (0 1 1)
+);
+
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) (8 4 1) edgeGrading (1 1 1 1 1 8 8 1 1 1 1 1)
+);
+
+boundary
+(
+    bottom
+    {
+        type wall;
+        faces ((0 1 5 4));
+    }
+    sides
+    {
+        type symmetry;
+        faces ((3 7 6 2));
+    }
+    receiver
+    {
+        type cyclicAMI;
+        neighbourPatch donor;
+        transform translational;
+        separationVector (1 0 0);
+        faces ((0 4 7 3));
+    }
+    donor
+    {
+        type cyclicAMI;
+        neighbourPatch receiver;
+        transform translational;
+        separationVector (-1 0 0);
+        faces ((1 2 6 5));
+    }
+    front
+    {
+        type symmetryPlane;
+        faces ((0 3 2 1));
+    }
+    back
+    {
+        type symmetryPlane;
+        faces ((4 5 6 7));
+    }
+);

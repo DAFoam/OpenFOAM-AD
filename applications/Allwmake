@@ -28,6 +28,7 @@ echo ========================================
 wmake $targetType $FOAM_SOLVERS/incompressible/simpleFoam
 wmake $targetType $FOAM_SOLVERS/incompressible/pimpleFoam
 wmake $targetType $FOAM_SOLVERS/compressible/rhoSimpleFoam
+wmake $targetType $FOAM_SOLVERS/compressible/rhoPimpleFoam
 
 # Compile a few utils
 wmake $targetType $FOAM_UTILITIES/parallelProcessing/decomposePar

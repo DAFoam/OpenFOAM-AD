@@ -69,6 +69,9 @@ src/Allwmake $targetType $*
 applications/Allwmake $targetType $*
 
 # Compile tests
+if [ "$WM_AD_MODE" = "ADR" ] || [ "$WM_AD_MODE" = "ADF" ]; then
+    wmake tests/ADFieldTests
+fi
 if [ "$WM_AD_MODE" = "ADR" ]; then
     wmake tests/simpleFoamADR
     wmake tests/rhoSimpleFoamADR

@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+# Reuse the channel dictionaries without changing its mesh or processor files.
+caseDir=$(mktemp -d)
+trap 'rm -rf "$caseDir"' EXIT
+mkdir "$caseDir/constant" "$caseDir/system"
+cp ../Channel/system/controlDict ../Channel/system/decomposeParDict "$caseDir/system/"
+cp ../Channel/system.incompressible/fvSchemes ../Channel/system.incompressible/fvSolution blockMeshDict "$caseDir/system/"
+cp blockMeshDict.ami "$caseDir/"
+cd "$caseDir"
+
+mv system/decomposeParDict system/decomposeParDict.orig
+grep -Eq "method[[:space:]]+meshWave;" system/fvSchemes || exit 1
+blockMesh
+ADFieldTests"${WM_AD_MODE}"
+
+# First keep the wall local on every rank, then propagate across ranks.
+for split in "4 1 1" "2 2 1" "1 4 1"
+do
+    echo "Testing decomposition ($split)"
+    sed "s/(2 2 1)/($split)/" system/decomposeParDict.orig > system/decomposeParDict
+    decomposePar -force
+    if [ "$split" = "2 2 1" ]; then
+        mpirun "$@" -np 4 ADFieldTests"${WM_AD_MODE}" -parallel -centres
+    fi
+    mpirun "$@" -np 4 ADFieldTests"${WM_AD_MODE}" -parallel
+done
+
+# Repeat the multi-hop case with wallPointData<vector> carrying wall normals.
+echo "Testing meshWave with wall normals"
+sed -i '/method .*meshWave;/a\    nRequired true;' system/fvSchemes
+mpirun "$@" -np 4 ADFieldTests"${WM_AD_MODE}" -parallel
+
+# The 2x2 split places the periodic donor and receiver on different ranks.
+mkdir -p ami/constant ami/system
+cp system/controlDict system/fvSolution ami/system/
+cp system/decomposeParDict.orig ami/system/decomposeParDict
+cp blockMeshDict.ami ami/system/blockMeshDict
+sed '/nRequired true;/d' system/fvSchemes > ami/system/fvSchemes
+cd ami
+blockMesh
+decomposePar
+for test in -amiField -amiMesh
+do
+    ADFieldTests"${WM_AD_MODE}" "$test"
+    mpirun "$@" -np 4 ADFieldTests"${WM_AD_MODE}" "$test" -parallel
+done
