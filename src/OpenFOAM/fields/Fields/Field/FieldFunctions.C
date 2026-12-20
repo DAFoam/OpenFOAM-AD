@@ -485,7 +485,18 @@ sumProd(const UList<Type>& f1, const UList<Type>& f2)
     resultType result = Zero;
     if (f1.size() && (f1.size() == f2.size()))
     {
-        TFOR_ALL_S_OP_F_OP_F(resultType, result, +=, Type, f1, &&, Type, f2)
+        // codi: for active scalars, && returns a boolean, so sumProd
+        // counts pairs of nonzero entries instead of summing their products.
+        // Use * to preserve the dot product and its derivatives in solvers
+        // such as PCG. Keep && for tensor double contractions.
+        if constexpr (std::is_same_v<Type, scalar>)
+        {
+            TFOR_ALL_S_OP_F_OP_F(resultType, result, +=, Type, f1, *, Type, f2)
+        }
+        else
+        {
+            TFOR_ALL_S_OP_F_OP_F(resultType, result, +=, Type, f1, &&, Type, f2)
+        }
     }
     return result;
 }
