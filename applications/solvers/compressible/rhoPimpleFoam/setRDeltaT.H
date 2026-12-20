@@ -82,9 +82,11 @@
      && runTime.timeIndex() > runTime.startTimeIndex() + 1
     )
     {
+        // codi: evaluate the expression before max() deduces its scalar type.
+        const scalar minRatio = scalar(1) - rDeltaTDampingCoeff;
         rDeltaT =
             rDeltaT0
-           *max(rDeltaT/rDeltaT0, scalar(1) - rDeltaTDampingCoeff);
+           *max(rDeltaT/rDeltaT0, minRatio);
 
         auto limits = gMinMax(rDeltaT.primitiveField());
         limits.reset(1/(limits.max()+VSMALL), 1/(limits.min()+VSMALL));
